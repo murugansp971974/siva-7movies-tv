@@ -1,0 +1,24 @@
+{
+  "name": "siva-7movies-tv",
+  "appName": "7Movies TV (Siva)",
+  "version": "1.5.0",
+  "description": "Opens 7movies.mn inside TizenBrew with a remote-controlled pointer, an address bar and an ad blocker. Tuned for the 2020 UA32T4700 (Tizen 5.5).",
+  "packageType": "mods",
+  "websiteURL": "https://7movies.mn/",
+  "main": "userScript.js",
+  "keys": [
+    "ChannelUp",
+    "ChannelDown",
+    "ColorF0Red",
+    "ColorF1Green",
+    "MediaPlayPause",
+    "MediaPlay",
+    "MediaPause",
+    "MediaRewind",
+    "MediaFastForward"
+  ],
+  "repository": {
+    "url": "https://github.com/murugansp971974/siva-7movies-tv"
+  },
+  "license": "MIT"
+}

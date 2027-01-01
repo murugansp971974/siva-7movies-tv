@@ -243,6 +243,37 @@
   if (document.documentElement) injectFocusStyle();
   else document.addEventListener('DOMContentLoaded', injectFocusStyle);
 
+  // 7movies' watch page (/movie/<id>/watch) sizes its player with modern CSS (100dvh,
+  // aspect-ratio, inset). The TV's browser (Tizen 5.5, old Chromium) does not understand
+  // those, so the player box collapsed to a ~100px-tall strip and only filled the screen
+  // after pressing the player's own Fullscreen button. These fallbacks are wrapped in
+  // @supports so browsers that do understand the modern units keep the site's own layout.
+  function injectPlayerLayoutFallback() {
+    if (!TOP) return;
+    if (document.getElementById('sevenmovies-layout-fallback')) return;
+    var host = document.head || document.documentElement;
+    if (!host) return;
+    var style = document.createElement('style');
+    style.id = 'sevenmovies-layout-fallback';
+    style.textContent =
+      '@supports not (aspect-ratio: 1 / 1) {' +
+        // Any 16:9 player box that relied on aspect-ratio: hold it open with padding instead.
+        '.unified-player-frame{height:0 !important;padding-top:56.25% !important;}' +
+        '.unified-player-frame>iframe{position:absolute !important;top:0 !important;left:0 !important;width:100% !important;height:100% !important;}' +
+        // Watch page player: the site wants it at 100dvh (whole screen). 100vh is the old-browser equivalent.
+        '.wp-stage .unified-watch-player .unified-player-frame,.unified-watch-player .unified-player-frame{height:100vh !important;min-height:0 !important;max-height:none !important;padding-top:0 !important;}' +
+        '.unified-watch-player{min-height:100vh !important;}' +
+        // Full-viewport ("player-fills") mode used when the player itself asks for fullscreen.
+        'html.player-fills .unified-watch-player .unified-player-frame{position:fixed !important;top:0 !important;right:0 !important;bottom:0 !important;left:0 !important;width:auto !important;height:100vh !important;max-height:none !important;padding-top:0 !important;border-radius:0 !important;}' +
+        // The site positions both with inset:0; give them the four sides explicitly.
+        '.unified-watch-player .unified-watch-overlays{top:0 !important;right:0 !important;bottom:0 !important;left:0 !important;}' +
+        '.unified-player-frame>.unified-download-error{top:0 !important;right:0 !important;bottom:0 !important;left:0 !important;}' +
+      '}';
+    host.appendChild(style);
+  }
+  if (document.head || document.documentElement) injectPlayerLayoutFallback();
+  else document.addEventListener('DOMContentLoaded', injectPlayerLayoutFallback);
+
   // Links that would open a new tab open here instead; links to ad hosts go nowhere.
   document.addEventListener('click', function (e) {
     var a = e.target && e.target.closest ? e.target.closest('a[href]') : null;
@@ -559,6 +590,9 @@
   // can still be recognised as the same one.
   var lastScopeBox = null;
   var focusGen = 0;
+  // Element that opened a site dialog (Download / Trailer etc.); Back restores the ring to it
+  // once the dialog is closed.
+  var modalReturnEl = null;
 
   function rememberScope(sc) {
     lastScope = sc || null;
@@ -601,6 +635,49 @@
 
   function isFrame(el) {
     return !!el && (el.tagName === 'IFRAME' || el.tagName === 'FRAME');
+  }
+
+  // A player frame that covers the whole viewport and therefore "contains" the site's
+  // overlay buttons (server switcher, etc.) drawn on top of it.
+  function fillsViewport(el, r) {
+    if (!isFrame(el) || !r) return false;
+    // Use the layout viewport (excludes the scrollbar): the watch page has a small vertical
+    // scrollbar, so getBoundingClientRect().right is documentElement.clientWidth, not innerWidth.
+    var de = document.documentElement || {};
+    var vw = de.clientWidth || window.innerWidth || 0, vh = de.clientHeight || window.innerHeight || 0;
+    return vw > 0 && vh > 0 && r.left <= 2 && r.top <= 2 && r.right >= vw - 2 && r.bottom >= vh - 2;
+  }
+
+  // Site dialogs on the normal page (Download "Pick a quality", Trailer player, ...) are
+  // navigation scopes too: while the ring is inside one, arrows stay inside it and Back
+  // closes it instead of leaving the page.
+  var MODAL_SEL = '[role="dialog"], [role="alertdialog"], [aria-modal="true"], dialog[open]';
+
+  function modalOf(el) {
+    var node = el;
+    while (node && node.nodeType === 1) {
+      try { if (node.matches && node.matches(MODAL_SEL)) return node; } catch (e) {}
+      node = node.parentElement;
+    }
+    return null;
+  }
+
+  function visibleModal() {
+    if (!TOP) return null;
+    var nodes;
+    try { nodes = document.querySelectorAll(MODAL_SEL); } catch (e) { return null; }
+    for (var i = 0; i < nodes.length; i++) {
+      var m = nodes[i];
+      if (ui.root && ui.root.contains(m)) continue;
+      if (!m.isConnected) continue;
+      var r = m.getBoundingClientRect();
+      if (r.width < 80 || r.height < 40) continue;
+      var st;
+      try { st = getComputedStyle(m); } catch (e2) { continue; }
+      if (!st || st.display === 'none' || st.visibility === 'hidden' || parseFloat(st.opacity) < 0.05) continue;
+      return m;
+    }
+    return null;
   }
 
   // Computed styles are cached for the duration of one collect() pass: on the TV's older
@@ -966,7 +1043,17 @@
   // the viewport and holds at least two selectable controls. Full-width bars (bottom bar,
   // top bar) and plain button clusters (top-right actions) are not scopes.
   function scopeOf(el, items) {
-    if (TOP || !el || el.nodeType !== 1) return null;
+    if (!el || el.nodeType !== 1) return null;
+    if (TOP) {
+      // On the normal page only an open modal dialog is a scope.
+      var md = modalOf(el);
+      if (!md || (ui.root && ui.root.contains(md))) return null;
+      var listT = items || collect();
+      for (var mt = 0; mt < listT.length; mt++) {
+        if (listT[mt].el !== md && md.contains(listT[mt].el) && isVisible(listT[mt].el)) return md;
+      }
+      return null;
+    }
     var vw = window.innerWidth || 1, vh = window.innerHeight || 1;
     var list = items || collect();
     var node = el, depth = 0;
@@ -1342,6 +1429,29 @@
       }
     }
 
+    // On the watch page the full-screen player frame starts at 0,0 and covers the site's
+    // overlay strip (Direct Polaris / Embeds at the top). Up from the frame's top edge would
+    // find nothing "above" a box that starts at 0, so let Up reach the controls drawn inside
+    // the top strip of the frame.
+    if (TOP && cur.el && dir === 'up' && isFrame(cur.el) && fillsViewport(cur.el, cr)) {
+      var stripBest = null, stripScore = Infinity;
+      var stripLimit = cr.top + Math.min(240, cr.height * 0.35);
+      for (var s = 0; s < items.length; s++) {
+        var si = items[s];
+        if (si.el === cur.el || isFrame(si.el)) continue;
+        var srr = si.r;
+        if (srr.top < cr.top - 4 || srr.bottom > stripLimit) continue;
+        var scx = srr.left + srr.width / 2;
+        var sscore = Math.abs(scx - ccx) + (srr.top - cr.top) * 0.1;
+        if (sscore < stripScore) { stripScore = sscore; stripBest = si; }
+      }
+      if (stripBest) {
+        focusEl(stripBest.el);
+        rememberScope(scopeOf(stripBest.el, items));
+        return true;
+      }
+    }
+
     var best = null, bestScore = Infinity;
     var vertical = dir === 'up' || dir === 'down';
     // Pass 0 only considers targets lined up with the current item (same row for Left/Right,
@@ -1387,6 +1497,41 @@
         score = gap + off * 2.5 + Math.abs(lon) * (pass === 0 ? 0.001 : 0.01);
         if (score < bestScore) { bestScore = score; best = it; }
       }
+    }
+
+    // Down from an overlay button sitting on top of a full-screen player frame: the frame's
+    // top is above the button, so the normal "strictly below" rule would never find it.
+    if (!best && TOP && dir === 'down' && cur.el && !isFrame(cur.el)) {
+      for (var f = 0; f < items.length; f++) {
+        var fi = items[f];
+        if (!isFrame(fi.el) || !fillsViewport(fi.el, fi.r)) continue;
+        if (cr.left >= fi.r.left - 2 && cr.right <= fi.r.right + 2 &&
+            cr.top >= fi.r.top - 2 && cr.bottom <= fi.r.bottom + 2) { best = fi; break; }
+      }
+    }
+
+    // A card can hold its own controls (e.g. an episode row with a Download button at its
+    // right edge). Left/Right normally finds nothing outside such a card, so step into a
+    // visible child control on that side, and let the opposite arrow step back out to the card.
+    if (!best && TOP && cur.el && (dir === 'left' || dir === 'right')) {
+      var childBest = null, childScore = Infinity;
+      for (var c = 0; c < items.length; c++) {
+        var ci = items[c];
+        if (ci.el === cur.el) continue;
+        var inside = cur.el.contains(ci.el);
+        var around = !inside && ci.el.contains(cur.el);
+        if (!inside && !(around && dir === 'left')) continue;
+        if (scope && !scope.contains(ci.el)) continue;
+        var cr2 = ci.r;
+        var ccx2 = cr2.left + cr2.width / 2;
+        if (dir === 'right' && ccx2 <= ccx + 4) continue;
+        if (dir === 'left' && ccx2 >= ccx - 4) continue;
+        var off2 = axisOffset(cr.top, cr.bottom, cr2.top, cr2.bottom, 0);
+        if (inside && off2 > 0) continue;
+        var cscore = Math.abs(ccx2 - ccx) + off2 * 2.5 + (around ? 10000 : 0);
+        if (cscore < childScore) { childScore = cscore; childBest = ci; }
+      }
+      if (childBest) best = childBest;
     }
 
     if (!best) { rememberScope(scope); return false; }
@@ -1482,13 +1627,15 @@
       return;
     }
     if (isNativeRange(el)) return;
-    // Inside the player: pressing OK may open a popup / settings panel. Remember which
-    // controls were already on screen, then move the highlight into a newly opened floating
-    // box so the arrow keys immediately navigate its rows.
-    if (TOP) { pressEl(el); return; }
+    // Pressing OK may open a popup / settings panel (inside the player) or a modal dialog
+    // (on the page: Download "Pick a quality", Trailer, ...). Remember which controls were
+    // already on screen, then move the highlight into the newly opened box so the arrow keys
+    // immediately navigate its rows.
+    if (TOP && el && el.tagName === 'SELECT') { openSelectPicker(el); return; }
     var before = null;
     try { before = collect(); } catch (e) {}
     var gen = focusGen;
+    var wasModal = TOP ? visibleModal() : null;
     pressEl(el);
     if (!before) return;
     // The popup may fade in (opacity transition) or be rendered a tick after the click, so
@@ -1507,11 +1654,18 @@
           if (a.el === el || (el.contains && el.contains(a.el))) continue;
           if (hotEl && hotEl !== a.el && hotEl.contains && hotEl.contains(a.el)) continue;
           var sc = scopeOf(a.el, after);
-          if (sc && !sc.contains(el)) { pop = sc; break; }
+          if (sc && !sc.contains(el) && (!TOP || sc !== wasModal)) { pop = sc; break; }
+        }
+        // On the page a dialog whose nodes were already in the DOM (just shown) has no "new"
+        // items; fall back to the visible modal itself.
+        if (!pop && TOP) {
+          var vm = visibleModal();
+          if (vm && vm !== wasModal && !vm.contains(el)) pop = vm;
         }
         if (pop) {
           var pick = preferredIn(pop, after);
           if (pick) {
+            if (TOP) modalReturnEl = el;
             focusEl(pick.el);
             rememberScope(pop);
             return true;
@@ -1689,6 +1843,7 @@
       noteBlocked('overlay', target.src);
       return;
     }
+    if (target.tagName === 'SELECT') { openSelectPicker(target); return; }
     fire(target, 'pointerdown', x, y); fire(target, 'mousedown', x, y);
     if (target.focus) try { target.focus({ preventScroll: true }); } catch (e) { target.focus(); }
     fire(target, 'pointerup', x, y); fire(target, 'mouseup', x, y);
@@ -1708,6 +1863,82 @@
     toast(mode === 'pointer' ? 'Pointer mode: arrows move the cursor. Press Red for Selection mode.' : 'Selection mode: arrows highlight, OK opens. Press Red for Pointer mode.');
   }
 
+  /* ---------- Native <select> picker (season chooser, comment filter, ...) ---------- */
+
+  // A native <select> (7movies' "Season 1" button on series pages) never opens its drop-down
+  // for a simulated OK press on the TV - the browser only opens it for a real user tap - so
+  // it looked like the button did nothing. OK on a <select> now opens our own list:
+  // Up/Down moves the red ring, OK picks the row and fires input/change so the page updates
+  // its episode list, Back closes the list without changing anything.
+  var picker = null;
+
+  function closeSelectPicker(refocus) {
+    if (!picker) return;
+    var sel = picker.select;
+    try { if (picker.box && picker.box.parentNode) picker.box.parentNode.removeChild(picker.box); } catch (e) {}
+    picker = null;
+    if (refocus && sel && sel.isConnected) focusEl(sel);
+  }
+
+  function paintSelectPicker() {
+    if (!picker) return;
+    for (var i = 0; i < picker.rows.length; i++) {
+      var row = picker.rows[i];
+      var on = i === picker.index, cur = i === picker.current;
+      try {
+        if (on) row.classList.add('sevenmovies-hot');
+        else row.classList.remove('sevenmovies-hot');
+      } catch (e) {}
+      row.style.background = cur ? (on ? 'rgba(229,9,20,.95)' : 'rgba(229,9,20,.55)') : (on ? 'rgba(255,255,255,.18)' : 'transparent');
+      if (on) { try { row.scrollIntoView({ block: 'nearest' }); } catch (e2) {} }
+    }
+  }
+
+  function moveSelectPicker(step) {
+    if (!picker || !picker.rows.length) return;
+    picker.index = Math.max(0, Math.min(picker.rows.length - 1, picker.index + step));
+    paintSelectPicker();
+  }
+
+  function commitSelectPicker() {
+    if (!picker) return;
+    var sel = picker.select, idx = picker.index;
+    var opt = sel && sel.options ? sel.options[idx] : null;
+    var label = opt ? (opt.textContent || '').replace(/\s+/g, ' ').trim() : '';
+    closeSelectPicker(false);
+    if (!sel || !sel.isConnected || !opt) return;
+    // Use the native value setter so React/Vue controlled <select>s notice the change.
+    try {
+      var desc = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value');
+      if (desc && desc.set) desc.set.call(sel, opt.value);
+      else sel.selectedIndex = idx;
+    } catch (e) { try { sel.selectedIndex = idx; } catch (e2) {} }
+    try { sel.dispatchEvent(new Event('input', { bubbles: true })); } catch (e) {}
+    try { sel.dispatchEvent(new Event('change', { bubbles: true })); } catch (e) {}
+    try { sel.blur(); } catch (e) {}
+    focusEl(sel);
+    if (label) toast(label + ' selected');
+  }
+
+  function openSelectPicker(sel) {
+    if (!sel || sel.tagName !== 'SELECT' || !sel.options || !sel.options.length) return;
+    closeSelectPicker(false);
+    buildUI();
+    if (!ui.root) return;
+    var box = el('div', 'position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:560px;max-width:76vw;max-height:74vh;overflow-y:auto;box-sizing:border-box;padding:10px;border-radius:16px;background:rgba(20,20,24,.97);border:1px solid rgba(255,255,255,.16);box-shadow:0 10px 40px rgba(0,0,0,.7);pointer-events:auto;', ui.root);
+    var title = el('div', 'padding:4px 14px 10px;color:#c9c9cf;font:600 17px/1.2 system-ui,sans-serif;', box);
+    title.textContent = sel.getAttribute('aria-label') || sel.name || sel.id || 'Choose';
+    var rows = [];
+    for (var i = 0; i < sel.options.length; i++) {
+      var row = el('div', 'display:flex;align-items:center;padding:12px 16px;margin:2px 0;border-radius:10px;color:#fff;font:600 22px/1.3 system-ui,sans-serif;cursor:pointer;', box);
+      row.textContent = (sel.options[i].textContent || '').replace(/\s+/g, ' ').trim();
+      rows.push(row);
+    }
+    var cur = Math.max(0, sel.selectedIndex || 0);
+    picker = { select: sel, box: box, rows: rows, index: cur, current: cur };
+    paintSelectPicker();
+  }
+
   /* ---------- Key handling (runs in top window and inside player frames) ---------- */
 
   function handleKey(e) {
@@ -1723,6 +1954,20 @@
         closeBar();
       }
       return;
+    }
+
+    // Our <select> list is open: Up/Down choose, OK confirms, Back/Esc cancels.
+    if (TOP && picker) {
+      if (k === KEY.UP || k === KEY.DOWN) {
+        e.preventDefault(); e.stopImmediatePropagation();
+        moveSelectPicker(k === KEY.DOWN ? 1 : -1);
+        return;
+      }
+      if (k === KEY.OK) { e.preventDefault(); e.stopImmediatePropagation(); commitSelectPicker(); return; }
+      if (k === KEY.BACK || k === KEY.BACK_ALT || k === KEY.ESC) { e.preventDefault(); e.stopImmediatePropagation(); closeSelectPicker(true); return; }
+      if (k === KEY.LEFT || k === KEY.RIGHT) { e.preventDefault(); e.stopImmediatePropagation(); return; }
+      // Any other key (address bar, home, mode switch, player keys) closes the list first.
+      closeSelectPicker(false);
     }
 
     // Global keys work from any frame (forwarded to the top window when inside an iframe).
@@ -1900,7 +2145,31 @@
         try { window.top.postMessage({ sevenCmd: 'unfocus' }, '*'); } catch (err) {}
         return;
       }
-      // Top window: leave fullscreen first, then go back a page.
+      // Top window: an open site dialog is closed first (it is a modal, so Back must not
+      // leave the page behind it), then leave fullscreen, then go back a page.
+      var dlg = visibleModal();
+      if (dlg) {
+        var dlgItems = null;
+        try { dlgItems = collect(); } catch (err0) {}
+        var closePick = dlgItems ? backLikeIn(dlg, dlgItems) : null;
+        var backTo = modalReturnEl || (hotEl && !dlg.contains(hotEl) ? hotEl : null);
+        modalReturnEl = null;
+        if (closePick && closePick.el) {
+          pressEl(closePick.el);
+        } else {
+          // No close control found: ask the page to close its dialog with Escape.
+          try {
+            dlg.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, which: 27, bubbles: true, cancelable: true }));
+            dlg.dispatchEvent(new KeyboardEvent('keyup', { key: 'Escape', code: 'Escape', keyCode: 27, which: 27, bubbles: true, cancelable: true }));
+          } catch (err1) {}
+        }
+        setTimeout(function () {
+          if (visibleModal()) return;
+          rememberScope(null);
+          if (backTo && backTo.isConnected && isVisible(backTo)) focusEl(backTo);
+        }, 300);
+        return;
+      }
       try {
         if (document.fullscreenElement) { document.exitFullscreen(); return; }
         if (document.webkitFullscreenElement) { document.webkitExitFullscreen(); return; }

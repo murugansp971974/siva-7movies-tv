@@ -16,6 +16,19 @@ This copy is tuned for the 2020 Samsung **UA32T4700** (Tizen 5.5) and fixes the 
    Close the keyboard with **Done**, press **Back** once more, wait ~30 seconds, then go back to the home screen — the **7Movies TV (Siva)** tile appears.
 4. Open the tile. 7movies.mn loads inside the app.
 
+## What was fixed (v1.6.1)
+
+Found during a full remote-control test against the live site (details in `QA-REPORT.md`):
+
+- **Server switcher reachable on the watch page.** The full-screen player covered the whole page, so from the player area **Up** found nothing and the site's **Direct Polaris / Embeds** buttons at the top could only be clicked in Pointer mode. Now, when the red ring is on the full-screen player, **Up** moves to the top overlay buttons (Left/Right switches between them) and **Down** returns to the player. **OK** on the player still steps inside it.
+- **Episode Download button reachable.** On a series page the "Download episode" icon sits at the right edge *inside* each episode row, so **Right** on the highlighted episode did nothing. **Right** now steps onto the Download button, **Left** returns to the episode row, and **OK** opens its quality dialog.
+- **Site dialogs work with the remote.** Opening **Download** ("Pick a quality") or a **Trailer** now moves the red ring straight into the dialog; arrows stay inside it and **OK** presses its buttons. **Back** closes the dialog and returns the ring to the button that opened it, instead of leaving the page. (Share still depends on the site/browser share support.)
+
+## What was fixed (v1.6.0)
+
+- **Movie player fills the screen straight after Play.** The watch page (`/movie/<id>/watch`) sized its player with CSS the TV's older browser does not understand (`height: 100dvh`, `aspect-ratio`, `inset`), so the video box collapsed to a thin ~100 px strip and you had to press Down, Down, OK on the player's Fullscreen button every time. The module now supplies equivalent fallback rules (wrapped in `@supports not (aspect-ratio: 1 / 1)`, so modern browsers keep the site's own layout): the player opens at full screen height immediately, the video frame fills it, and the page's own overlays (Direct Polaris / Embeds switcher) keep their positions. Also covers 16:9 players elsewhere on the site and the page's "player fills screen" mode.
+- **Season picker works on series pages.** The "Season 1" control on a TV series page is a native `<select>`, and pressing OK on the remote could never open its drop-down (the browser only opens it for a real tap), so nothing happened. Pressing OK on it now opens a TV-style list (Season 1, Season 2, …): Up/Down moves the red highlight, OK selects the season (the episode list updates and a short "Season 3 selected" message appears), and Back closes the list without changing anything. The highlight returns to the Season button afterwards. The same picker is used for any other native drop-down on the site (e.g. "Comments about") and in Pointer mode.
+
 ## What was fixed (v1.5.0)
 
 - **Red ring no longer disappears.** The highlight is tracked by the script itself (not by browser `:focus` alone), is drawn inside the button so panels cannot clip it, and is put back if the player re-renders its control bar or rewrites the button's classes.
@@ -45,6 +58,10 @@ This copy is tuned for the 2020 Samsung **UA32T4700** (Tizen 5.5) and fixes the 
 | Rewind / Fast-Forward (if on the remote) | Jump back / forward 10 seconds |
 | Green | Open the **Jump box** on the player (choose an exact time) |
 | Red | Switch to Pointer mode / back to Selection mode |
+
+On a **series page**, highlight **Season 1** (it sits just above the episode list), press **OK**, pick the season with ▲/▼ and press **OK** again. The episode list switches to that season. **Back** closes the list without changing the season. With an episode highlighted, **Right** steps onto its **Download** button and **Left** goes back to the episode row.
+
+On the **watch page**, the red ring first lands on the player area: **OK** steps into the player, while **Up** moves to the site's **Direct Polaris / Embeds** server buttons at the top (◄/► between them, **Down** returns to the player). Dialogs such as **Download → Pick a quality** or a **Trailer** are navigated with the arrows, and **Back** closes them and puts the ring back on the button that opened them.
 
 **Video player** — the player runs inside its own frame:
 
